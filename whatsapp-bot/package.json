@@ -1,0 +1,16 @@
+{
+  "name": "homefix-whatsapp-bot",
+  "version": "1.0.0",
+  "description": "WhatsApp notification bot for HomeFix — sends booking alerts from your number to providers",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "whatsapp-web.js": "^1.23.0",
+    "qrcode-terminal": "^0.12.0",
+    "express": "^4.18.2",
+    "dotenv": "^16.3.1"
+  }
+}

@@ -1,0 +1,76 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Users: fully public read (needed for serviceproviders page without login)
+    match /users/{uid} {
+      allow read: if true;
+      allow write: if request.auth != null &&
+                   (request.auth.uid == uid || isAdmin());
+    }
+
+    // Bookings
+    match /bookings/{bookingId} {
+      allow read: if request.auth != null && (
+        resource.data.customerId == request.auth.uid ||
+        resource.data.providerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if request.auth != null;
+      allow update: if request.auth != null && (
+        resource.data.customerId == request.auth.uid ||
+        resource.data.providerId == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    // Feedback
+    match /feedback/{id} {
+      allow read, create: if request.auth != null;
+      allow update, delete: if request.auth != null &&
+                            resource.data.customerId == request.auth.uid;
+    }
+
+    // Contact messages
+    match /contactMessages/{id} {
+      allow create: if request.auth != null;
+      allow read: if isAdmin();
+    }
+
+    // Settings
+    match /settings/{docId} {
+      allow read: if request.auth != null;
+      allow write: if isAdmin();
+    }
+
+    // Login logs
+    match /loginLogs/{id} {
+      allow create: if request.auth != null;
+      allow read: if isAdmin();
+    }
+
+    // Pending providers
+    match /pendingProviders/{uid} {
+      allow read, write: if request.auth != null &&
+                         (request.auth.uid == uid || isAdmin());
+    }
+
+    // Notifications — users can only read/write their own
+    match /notifications/{id} {
+      allow read, write: if request.auth != null &&
+        (resource == null || resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if request.auth != null;
+    }
+
+    // Custom services — public read, admin write
+    match /customServices/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    function isAdmin() {
+      return request.auth != null &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get("role", "") == "admin";
+    }
+  }
+}
