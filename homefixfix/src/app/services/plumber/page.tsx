@@ -4,9 +4,9 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import { Clock, Shield, Loader2, Droplets, ChevronRight, Star, CheckCircle, User, X } from "lucide-react";
+import { Clock, Shield, Loader2, Droplets, ChevronRight, Star, CheckCircle, User, X, ChevronDown, ChevronUp, ThumbsUp, MessageCircle } from "lucide-react";
 import SharedNavbar from "@/components/SharedNavbar";
-import { collection, query, where, getDocs, doc, getDoc } from "firebase/firestore";
+import { collection, query, where, getDocs, doc, getDoc, updateDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 
 const DEFAULT_SERVICES = [
@@ -31,16 +31,64 @@ type Provider = {
   services?: Record<string, string>;
   isApproved?: boolean;
   category?: string;
-  email?: string;
   phone?: string;
   workDescription?: string;
   photoUrl?: string;
+  profileImage?: string;
   reviewCount?: number;
 };
 
-function ProviderDetailModal({ provider, onClose }: { provider: Provider; onClose: () => void }) {
+type Review = {
+  id: string;
+  customerName: string;
+  customerPhoto?: string;
+  rating: number;
+  comment: string;
+  createdAt?: { seconds: number };
+  serviceName?: string;
+};
+
+function StarRow({ rating, size = "sm" }: { rating: number; size?: "sm" | "md" }) {
+  const cls = size === "md" ? "w-4 h-4" : "w-3 h-3";
+  return (
+    <div className="flex items-center gap-0.5">
+      {[1, 2, 3, 4, 5].map(s => (
+        <Star key={s} className={`${cls} ${s <= Math.round(rating) ? "text-yellow-400 fill-yellow-400" : "text-gray-200 fill-gray-200"}`} />
+      ))}
+    </div>
+  );
+}
+
+function RatingBar({ label, count, total }: { label: string; count: number; total: number }) {
+  const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+  return (
+    <div className="flex items-center gap-2">
+      <span className="text-xs text-gray-500 w-4 shrink-0">{label}</span>
+      <div className="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
+        <div className="h-full bg-yellow-400 rounded-full transition-all" style={{ width: `${pct}%` }} />
+      </div>
+      <span className="text-xs text-gray-400 w-4 text-right">{count}</span>
+    </div>
+  );
+}
+
+function ProviderDetailModal({ provider, onClose, onBook }: {
+  provider: Provider;
+  onClose: () => void;
+  onBook: () => void;
+}) {
   const name = provider.fullName || provider.name || "Provider";
-  const rating = provider.rating ? Number(provider.rating) : null;
+  const photo = provider.profileImage || provider.photoUrl || "";
+
+  const [showReviews, setShowReviews]       = useState(false);
+  const [reviews, setReviews]               = useState<Review[]>([]);
+  const [loadingReviews, setLoadingReviews] = useState(false);
+  const [reviewsFetched, setReviewsFetched] = useState(false);
+  const [liveCount, setLiveCount]           = useState<number | null>(null);
+  const [liveRating, setLiveRating]         = useState<number | null>(null);
+
+  const displayRating = liveRating ?? (provider.rating ? Number(provider.rating) : null);
+  const displayCount  = liveCount  ?? (provider.reviewCount || 0);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -48,41 +96,119 @@ function ProviderDetailModal({ provider, onClose }: { provider: Provider; onClos
     return () => window.removeEventListener("keydown", handler);
   }, [onClose]);
 
+  useEffect(() => {
+    const syncStats = async () => {
+      try {
+        const snap = await getDocs(
+          query(collection(db, "feedback"), where("providerId", "==", provider.uid))
+        );
+        const allRatings = snap.docs.map(d => d.data().rating || 0);
+        const count  = allRatings.length;
+        const newAvg = count > 0
+          ? parseFloat((allRatings.reduce((sum, r) => sum + r, 0) / count).toFixed(1))
+          : 0;
+        setLiveCount(count);
+        setLiveRating(count > 0 ? newAvg : null);
+        if (count !== provider.reviewCount || newAvg !== provider.rating) {
+          await updateDoc(doc(db, "users", provider.uid), {
+            reviewCount: count,
+            rating: newAvg,
+          });
+        }
+      } catch (err) {
+        console.error("Sync error:", err);
+      }
+    };
+    syncStats();
+  }, [provider.uid]);
+
+  const fetchReviews = async () => {
+    const next = !showReviews;
+    setShowReviews(next);
+    if (!next || reviewsFetched) return;
+    setLoadingReviews(true);
+    try {
+      const snap = await getDocs(
+        query(collection(db, "feedback"), where("providerId", "==", provider.uid))
+      );
+      const fetched = snap.docs.map(d => {
+        const data = d.data();
+        return {
+          id: d.id,
+          customerName:  data.customerName  || data.userName    || "Customer",
+          customerPhoto: data.customerPhoto  || data.profileImage || "",
+          rating:        data.rating         || 0,
+          comment:       data.comment        || data.review      || data.message || "",
+          createdAt:     data.createdAt,
+          serviceName:   data.serviceName    || "",
+        } as Review;
+      });
+      setReviews(fetched);
+      setLiveCount(fetched.length);
+    } catch (err) {
+      console.error("Reviews fetch error:", err);
+      setReviews([]);
+    } finally {
+      setLoadingReviews(false);
+      setReviewsFetched(true);
+    }
+  };
+
+  const dist = [5, 4, 3, 2, 1].map(star => ({
+    star,
+    count: reviews.filter(r => Math.round(r.rating) === star).length,
+  }));
+
+  const avgFromReviews = reviews.length > 0
+    ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
+    : displayRating;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm" onClick={onClose}>
-      <div className="bg-white rounded-3xl shadow-2xl w-full max-w-sm overflow-hidden" onClick={e => e.stopPropagation()}>
-        <div className="bg-gradient-to-br from-blue-600 to-blue-700 px-6 pt-8 pb-6 relative">
-          <button onClick={onClose} 
-          aria-label="Close modal"className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-full bg-white/20 hover:bg-white/30 transition-colors">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+      onClick={onClose}>
+      <div
+        className="bg-white rounded-3xl shadow-2xl w-full max-w-sm overflow-hidden flex flex-col"
+        style={{ maxHeight: "90vh" }}
+        onClick={e => e.stopPropagation()}>
+
+        <div className="bg-gradient-to-br from-blue-600 to-blue-700 px-6 pt-8 pb-6 relative shrink-0">
+          <button onClick={onClose} aria-label="Close"
+            className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-full bg-white/20 hover:bg-white/30 transition-colors">
             <X className="w-4 h-4 text-white" />
           </button>
           <div className="flex flex-col items-center text-center">
-            <div className="w-20 h-20 rounded-2xl bg-white/20 flex items-center justify-center mb-3 overflow-hidden border-2 border-white/30">
-              {provider.photoUrl
-                ? <img src={provider.photoUrl} alt={name} className="w-full h-full object-cover" />
-                : <span className="text-3xl font-black text-white">{name.charAt(0).toUpperCase()}</span>}
+            <div className="relative mb-3">
+              <div className="w-20 h-20 rounded-full border-4 border-white/40 shadow-lg overflow-hidden bg-white/20 flex items-center justify-center">
+                {photo
+                  ? <img src={photo} alt={name} className="w-full h-full object-cover" />
+                  : <span className="text-3xl font-black text-white">{name.charAt(0).toUpperCase()}</span>}
+              </div>
+              <span className="absolute bottom-0.5 right-0.5 w-4 h-4 bg-emerald-400 border-2 border-white rounded-full" />
             </div>
-            <h2 className="text-xl font-black text-white mb-1">{name}</h2>
-            <span className="text-xs font-semibold bg-white/20 text-white px-3 py-1 rounded-full capitalize">
-              {provider.category || "Plumber"}
-            </span>
-            <span className="mt-2 flex items-center gap-1 text-xs bg-white/20 text-white px-2 py-0.5 rounded-full font-semibold">
+            <h2 className="text-xl font-black text-white mb-0.5">{name}</h2>
+            <p className="text-blue-100 text-sm mb-2 capitalize">{provider.category || "Plumber"}</p>
+            <span className="flex items-center gap-1 text-xs bg-white/20 text-white px-2 py-0.5 rounded-full font-semibold mb-2">
               <CheckCircle className="w-3 h-3" /> Verified Provider
             </span>
-            {rating && (
-              <div className="flex items-center gap-1 mt-2">
-                {[1,2,3,4,5].map(s => (
-                  <Star key={s} className={`w-3.5 h-3.5 ${s <= Math.round(rating) ? "text-white fill-white" : "text-white/30"}`} />
-                ))}
-                <span className="text-white text-xs font-bold ml-1">{rating.toFixed(1)}</span>
+            {displayRating && (
+              <div className="flex items-center gap-1.5">
+                <StarRow rating={displayRating} size="md" />
+                <span className="text-white text-sm font-black">{displayRating.toFixed(1)}</span>
+                {displayCount > 0 && (
+                  <span className="text-blue-200 text-xs">({displayCount})</span>
+                )}
               </div>
             )}
           </div>
         </div>
-        <div className="p-6">
-          <div className="grid grid-cols-3 gap-2 mb-5">
+
+        <div className="overflow-y-auto flex-1 p-6 space-y-4">
+          <div className="grid grid-cols-3 gap-2">
             <div className="bg-blue-50 rounded-2xl p-3 text-center">
-              <p className="text-lg font-black text-blue-600">{rating ? rating.toFixed(1) : "—"}</p>
+              <p className="text-lg font-black text-blue-600">
+                {displayRating ? displayRating.toFixed(1) : "—"}
+              </p>
               <p className="text-xs text-gray-400 font-semibold">Rating</p>
             </div>
             <div className="bg-blue-50 rounded-2xl p-3 text-center">
@@ -94,66 +220,212 @@ function ProviderDetailModal({ provider, onClose }: { provider: Provider; onClos
               <p className="text-xs text-gray-400 font-semibold">Experience</p>
             </div>
           </div>
-          <div className="space-y-2.5">
-            {provider.email && (
-              <div className="flex items-center gap-3 bg-gray-50 rounded-2xl px-4 py-3">
-                <span className="text-base">✉️</span>
-                <span className="text-sm text-gray-700 truncate">{provider.email}</span>
-              </div>
-            )}
+
+          <div className="space-y-2">
             {provider.phone && (
               <div className="flex items-center gap-3 bg-gray-50 rounded-2xl px-4 py-3">
                 <span className="text-base">📞</span>
                 <span className="text-sm text-gray-700">{provider.phone}</span>
               </div>
             )}
-            {provider.reviewCount && (
-              <div className="flex items-center gap-3 bg-gray-50 rounded-2xl px-4 py-3">
-                <span className="text-base">💬</span>
-                <span className="text-sm text-gray-700">{provider.reviewCount} reviews</span>
-              </div>
-            )}
             {(provider.workDescription || provider.bio) && (
               <div className="bg-gray-50 rounded-2xl px-4 py-3">
                 <p className="text-xs font-bold text-gray-400 mb-1">About</p>
-                <p className="text-sm text-gray-700 leading-relaxed">{provider.workDescription || provider.bio}</p>
+                <p className="text-sm text-gray-700 leading-relaxed">
+                  {provider.workDescription || provider.bio}
+                </p>
               </div>
             )}
           </div>
-          <button onClick={onClose} className="w-full mt-5 py-3 bg-blue-600 hover:bg-blue-700 text-white font-black rounded-2xl transition-colors text-sm">
-            Close
-          </button>
+
+          <div className="border border-gray-100 rounded-2xl overflow-hidden">
+            <button
+              onClick={fetchReviews}
+              className="w-full flex items-center justify-between px-4 py-3.5 bg-gray-50 hover:bg-gray-100 transition-colors">
+              <div className="flex items-center gap-2">
+                <MessageCircle className="w-4 h-4 text-blue-600" />
+                <span className="text-sm font-black text-gray-800">Reviews</span>
+                {displayCount > 0 && (
+                  <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full font-bold">
+                    {displayCount}
+                  </span>
+                )}
+              </div>
+              {showReviews
+                ? <ChevronUp className="w-4 h-4 text-gray-400" />
+                : <ChevronDown className="w-4 h-4 text-gray-400" />}
+            </button>
+
+            {showReviews && (
+              <div className="px-4 pb-4 pt-3 space-y-4">
+                {loadingReviews ? (
+                  <div className="flex justify-center py-6">
+                    <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+                  </div>
+                ) : reviews.length === 0 ? (
+                  <div className="text-center py-6">
+                    <MessageCircle className="w-8 h-8 text-gray-200 mx-auto mb-2" />
+                    <p className="text-sm text-gray-400 font-semibold">No reviews yet</p>
+                    <p className="text-xs text-gray-300">Be the first to leave a review!</p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="bg-gray-50 rounded-2xl p-4">
+                      <div className="flex items-center gap-4">
+                        <div className="text-center shrink-0">
+                          <p className="text-4xl font-black text-gray-900">
+                            {avgFromReviews ? Number(avgFromReviews).toFixed(1) : "—"}
+                          </p>
+                          <StarRow rating={avgFromReviews || 0} size="sm" />
+                          <p className="text-xs text-gray-400 mt-1">{reviews.length} reviews</p>
+                        </div>
+                        <div className="flex-1 space-y-1.5">
+                          {dist.map(({ star, count }) => (
+                            <RatingBar key={star} label={String(star)} count={count} total={reviews.length} />
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-3">
+                      {reviews.map(r => (
+                        <div key={r.id} className="border border-gray-100 rounded-2xl p-4">
+                          <div className="flex items-start gap-3 mb-2">
+                            <div className="w-9 h-9 rounded-full bg-blue-100 flex items-center justify-center shrink-0 overflow-hidden border border-blue-200">
+                              {r.customerPhoto
+                                ? <img src={r.customerPhoto} alt={r.customerName} className="w-full h-full object-cover" />
+                                : <span className="text-sm font-black text-blue-700">
+                                    {(r.customerName || "C").charAt(0).toUpperCase()}
+                                  </span>}
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="text-sm font-black text-gray-900 truncate">
+                                  {r.customerName || "Customer"}
+                                </p>
+                                {r.createdAt && (
+                                  <p className="text-xs text-gray-400 shrink-0">
+                                    {new Date(r.createdAt.seconds * 1000).toLocaleDateString("en-US", {
+                                      month: "short", day: "numeric", year: "numeric"
+                                    })}
+                                  </p>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2 mt-0.5">
+                                <StarRow rating={r.rating} size="sm" />
+                                <span className="text-xs text-gray-500 font-semibold">{r.rating}.0</span>
+                              </div>
+                              {r.serviceName && (
+                                <span className="text-xs bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full font-semibold mt-1 inline-block">
+                                  {r.serviceName}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          {r.comment && (
+                            <p className="text-sm text-gray-600 leading-relaxed pl-12">{r.comment}</p>
+                          )}
+                          <div className="flex items-center gap-1.5 mt-2 pl-12">
+                            <ThumbsUp className="w-3 h-3 text-gray-300" />
+                            <span className="text-xs text-gray-400">Helpful</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex gap-2 pt-1">
+            <button onClick={onClose}
+              className="flex-1 py-3 border border-gray-200 text-gray-600 font-semibold rounded-2xl hover:bg-gray-50 transition-colors text-sm">
+              Close
+            </button>
+            <button onClick={() => { onClose(); onBook(); }}
+              className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 text-white font-black rounded-2xl transition-colors text-sm">
+              Book Now
+            </button>
+          </div>
         </div>
       </div>
     </div>
   );
 }
 
-function ProviderCard({ provider, service, onBook }: { provider: Provider; service: Svc; onBook: (p: Provider, s: Svc) => void }) {
-  const [showModal, setShowModal] = useState(false);
-  const name = provider.fullName || provider.name || "Provider";
-  const rating = provider.rating || 0;
-  const jobs = provider.completedJobs || 0;
-  const exp = provider.experience || 0;
-  const customPrice = provider.services?.[service.name];
-  const displayPrice = customPrice ? Number(customPrice) : service.basePrice;
+function ProviderCard({ provider, service, onBook }: {
+  provider: Provider;
+  service: Svc;
+  onBook: (p: Provider, s: Svc) => void;
+}) {
+  const [showModal, setShowModal]   = useState(false);
+  const [liveRating, setLiveRating] = useState<number | null>(null);
+  const [liveCount, setLiveCount]   = useState<number | null>(null);
+
+  const name          = provider.fullName || provider.name || "Provider";
+  const photo         = provider.profileImage || provider.photoUrl || "";
+  const displayRating = liveRating ?? provider.rating ?? 0;
+  const displayCount  = liveCount  ?? provider.reviewCount ?? 0;
+  const jobs          = provider.completedJobs || 0;
+  const exp           = provider.experience || 0;
+  const customPrice   = provider.services?.[service.name];
+  const displayPrice  = customPrice ? Number(customPrice) : service.basePrice;
+
+  useEffect(() => {
+    const fetchLiveStats = async () => {
+      try {
+        const snap = await getDocs(
+          query(collection(db, "feedback"), where("providerId", "==", provider.uid))
+        );
+        const allRatings = snap.docs.map(d => d.data().rating || 0);
+        const count  = allRatings.length;
+        const newAvg = count > 0
+          ? parseFloat((allRatings.reduce((sum, r) => sum + r, 0) / count).toFixed(1))
+          : 0;
+        setLiveRating(count > 0 ? newAvg : null);
+        setLiveCount(count);
+        if (count !== provider.reviewCount || newAvg !== provider.rating) {
+          await updateDoc(doc(db, "users", provider.uid), {
+            reviewCount: count,
+            rating: newAvg,
+          });
+        }
+      } catch (err) {
+        console.error("ProviderCard sync error:", err);
+      }
+    };
+    fetchLiveStats();
+  }, [provider.uid]);
 
   return (
     <>
-      {showModal && <ProviderDetailModal provider={provider} onClose={() => setShowModal(false)} />}
+      {showModal && (
+        <ProviderDetailModal
+          provider={{ ...provider, rating: liveRating ?? provider.rating, reviewCount: liveCount ?? provider.reviewCount }}
+          onClose={() => setShowModal(false)}
+          onBook={() => onBook(provider, service)}
+        />
+      )}
       <div className="bg-white rounded-3xl border border-gray-100 hover:border-blue-200 hover:shadow-xl transition-all duration-300">
         <div className="p-5">
           <div className="flex items-start gap-4 mb-4">
-            <button type="button" onClick={() => setShowModal(true)}
-              className="w-14 h-14 rounded-2xl bg-blue-600 flex items-center justify-center text-white font-black text-xl shrink-0 hover:bg-blue-700 transition-colors overflow-hidden">
-              {provider.photoUrl
-                ? <img src={provider.photoUrl} alt={name} className="w-full h-full object-cover" />
+            <button
+              type="button"
+              title={`View ${name}'s profile`}
+              onClick={() => setShowModal(true)}
+              className="w-14 h-14 rounded-full bg-blue-600 flex items-center justify-center text-white font-black text-xl shrink-0 hover:ring-2 hover:ring-blue-300 transition-all overflow-hidden border-2 border-blue-100">
+              {photo
+                ? <img src={photo} alt={name} className="w-full h-full object-cover" />
                 : name[0]?.toUpperCase() || "P"}
             </button>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <button type="button" onClick={() => setShowModal(true)}
-                  className="font-black text-gray-900 hover:text-blue-600 transition-colors hover:underline underline-offset-2 text-left">
+                <button
+                  type="button"
+                  title={`View ${name}'s profile`}
+                  onClick={() => setShowModal(true)}
+                  className="font-black text-gray-900 hover:text-blue-600 transition-colors underline-offset-2 hover:underline text-left">
                   {name}
                 </button>
                 <span className="flex items-center gap-1 text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full font-semibold">
@@ -161,9 +433,12 @@ function ProviderCard({ provider, service, onBook }: { provider: Provider; servi
                 </span>
               </div>
               <div className="flex items-center gap-3 mt-1 text-sm text-gray-500">
-                {rating > 0 && (
+                {displayRating > 0 && (
                   <span className="flex items-center gap-1 text-yellow-500 font-bold">
-                    <Star className="w-3.5 h-3.5 fill-yellow-400" /> {rating.toFixed(1)}
+                    <Star className="w-3.5 h-3.5 fill-yellow-400" /> {displayRating.toFixed(1)}
+                    {displayCount > 0 && (
+                      <span className="text-gray-400 font-normal text-xs">({displayCount})</span>
+                    )}
                   </span>
                 )}
                 {jobs > 0 && <span>{jobs} jobs</span>}
@@ -171,14 +446,19 @@ function ProviderCard({ provider, service, onBook }: { provider: Provider; servi
               </div>
             </div>
           </div>
-          {provider.bio && <p className="text-sm text-gray-500 mb-4 line-clamp-2">{provider.bio}</p>}
+          {(provider.workDescription || provider.bio) && (
+            <p className="text-sm text-gray-500 mb-4 line-clamp-2">
+              {provider.workDescription || provider.bio}
+            </p>
+          )}
           <div className="flex items-center justify-between mt-2">
             <div>
               <p className="text-xs text-gray-400">Starting price</p>
               <p className="text-xl font-black text-blue-600">Rs. {displayPrice.toLocaleString()}</p>
               {customPrice && <p className="text-xs text-green-600 font-semibold">Provider&#39;s own rate</p>}
             </div>
-            <button onClick={() => onBook(provider, service)}
+            <button
+              onClick={() => onBook(provider, service)}
               className="px-5 py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-xl transition-colors">
               Book This Provider
             </button>
@@ -192,10 +472,10 @@ function ProviderCard({ provider, service, onBook }: { provider: Provider; servi
 function PlumberPageContent() {
   const { isAuthenticated } = useAuth();
   const router = useRouter();
-  const [providers, setProviders] = useState<Provider[]>([]);
-  const [services, setServices] = useState(DEFAULT_SERVICES);
+  const [providers, setProviders]               = useState<Provider[]>([]);
+  const [services, setServices]                 = useState(DEFAULT_SERVICES);
   const [loadingProviders, setLoadingProviders] = useState(true);
-  const [selectedService, setSelectedService] = useState<Svc | null>(null);
+  const [selectedService, setSelectedService]   = useState<Svc | null>(null);
 
   useEffect(() => {
     getDoc(doc(db, "settings", "pricing_plumbing")).then(snap => {
@@ -212,7 +492,7 @@ function PlumberPageContent() {
           const cat = (p.category || "").toLowerCase().trim();
           return cat === "plumbing" || cat === "" || cat.includes("plumbing");
         });
-        const exactMatch = all.filter(p => (p.category||"").toLowerCase().trim() === "plumbing");
+        const exactMatch = all.filter(p => (p.category || "").toLowerCase().trim() === "plumbing");
         console.log("[HomeFix/plumber] total:", all.length, "matched:", matched.length, "exact:", exactMatch.length);
         setProviders(matched.length > 0 ? matched : all);
       })
@@ -235,11 +515,13 @@ function PlumberPageContent() {
     <div className="min-h-screen bg-gray-50">
       <SharedNavbar />
       <div className="max-w-7xl mx-auto px-4 py-10">
+
         <nav className="flex items-center gap-2 text-xs text-gray-400 mb-6">
           <Link href="/" className="hover:text-blue-600">Home</Link>
           <ChevronRight className="w-3 h-3" />
           <span className="text-gray-700 font-medium">Plumbing Services</span>
         </nav>
+
         <div className="text-center mb-10">
           <div className="inline-flex items-center gap-2 bg-blue-100 text-blue-700 text-sm font-bold px-4 py-2 rounded-full mb-4">
             <Droplets className="w-4 h-4" /> Plumbing Services
@@ -247,6 +529,7 @@ function PlumberPageContent() {
           <h1 className="text-4xl font-black text-gray-900 mb-3">Expert Plumbing Solutions</h1>
           <p className="text-gray-500 max-w-xl mx-auto">Licensed plumbers for all your home plumbing needs. Pick a service below, then choose a provider to book.</p>
         </div>
+
         <div className="flex items-center justify-center gap-2 mb-10 flex-wrap">
           <div className={`flex items-center gap-2 px-4 py-2 rounded-full font-bold text-sm ${selectedService ? "bg-blue-100 text-blue-700" : "bg-gray-900 text-white"}`}>
             <span className="w-5 h-5 rounded-full bg-black/10 flex items-center justify-center text-xs font-black">1</span>
@@ -263,6 +546,7 @@ function PlumberPageContent() {
             Book &amp; Confirm
           </div>
         </div>
+
         <h2 className="text-2xl font-black text-gray-900 mb-6">Step 1 — Choose a Service</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mb-14">
           {services.map(svc => (
@@ -293,6 +577,7 @@ function PlumberPageContent() {
             </div>
           ))}
         </div>
+
         <div id="providers-section">
           {selectedService ? (
             <>
@@ -307,7 +592,9 @@ function PlumberPageContent() {
                 <div className="flex justify-center py-16"><Loader2 className="w-8 h-8 animate-spin text-blue-600" /></div>
               ) : providers.length === 0 ? (
                 <div className="text-center py-16 bg-white rounded-3xl border border-gray-100">
-                  <div className="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mx-auto mb-4"><User className="w-8 h-8 text-blue-600" /></div>
+                  <div className="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                    <User className="w-8 h-8 text-blue-600" />
+                  </div>
                   <h3 className="font-black text-gray-900 mb-2">No specialist providers yet</h3>
                   <p className="text-gray-400 text-sm max-w-xs mx-auto mb-4">No provider has listed this specific service yet — but our general providers can still help!</p>
                   <a href="/serviceproviders" className="inline-flex items-center gap-2 px-5 py-2.5 bg-gray-900 text-white text-sm font-bold rounded-xl hover:bg-blue-600 transition-colors">Browse All Providers</a>
@@ -327,6 +614,7 @@ function PlumberPageContent() {
             </div>
           )}
         </div>
+
       </div>
     </div>
   );

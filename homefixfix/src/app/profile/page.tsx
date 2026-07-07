@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import SharedNavbar from "@/components/SharedNavbar";
-import { doc, getDoc, updateDoc, serverTimestamp } from "firebase/firestore";
+import { doc, getDoc, updateDoc, serverTimestamp, collection, query, where, getDocs } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import {
   Camera, Edit2, Save, X, Loader2, CheckCircle, User, Phone,
@@ -14,9 +14,15 @@ import {
 type Profile = {
   fullName?: string; email?: string; phone?: string; address?: string;
   bio?: string; category?: string; role?: string; profileImage?: string;
-  isVerified?: boolean; isActive?: boolean; rating?: number; reviewCount?: number;
+  isVerified?: boolean; isApproved?: boolean; isActive?: boolean; rating?: number; reviewCount?: number;
   completedJobs?: number; hourlyRate?: number; experience?: number;
   skills?: string[]; createdAt?: string;
+};
+
+type LiveStats = {
+  completedJobs: number;
+  avgRating: number;
+  totalReviews: number;
 };
 
 export default function ProfilePage() {
@@ -32,6 +38,8 @@ export default function ProfilePage() {
   const [toast, setToast] = useState("");
   const [photoLoading, setPhotoLoading] = useState(false);
   const [skillInput, setSkillInput] = useState("");
+  const [liveStats, setLiveStats] = useState<LiveStats>({ completedJobs: 0, avgRating: 0, totalReviews: 0 });
+  const [statsLoading, setStatsLoading] = useState(false);
 
   useEffect(() => {
     if (!loading && !isAuthenticated) router.push("/login?redirect=/profile");
@@ -53,7 +61,57 @@ export default function ProfilePage() {
       .finally(() => setFetching(false));
   };
 
-  useEffect(() => { if (isAuthenticated) fetchProfile(); }, [isAuthenticated, user?.uid]);
+  const fetchLiveStats = async () => {
+    if (!user?.uid) return;
+    setStatsLoading(true);
+    try {
+      const isProvider = (profile.role || user?.role) === "provider";
+      if (!isProvider) { setStatsLoading(false); return; }
+
+      const bookingsSnap = await getDocs(
+        query(collection(db, "bookings"),
+          where("providerId", "==", user.uid),
+          where("status", "==", "completed"))
+      );
+      const completedJobs = bookingsSnap.size;
+
+      const feedbackSnap = await getDocs(
+        query(collection(db, "feedback"), where("providerId", "==", user.uid))
+      );
+      const ratings: number[] = [];
+      feedbackSnap.forEach(d => {
+        const r = d.data().rating;
+        if (typeof r === "number" && r > 0) ratings.push(r);
+      });
+      const avgRating = ratings.length > 0
+        ? parseFloat((ratings.reduce((a, b) => a + b, 0) / ratings.length).toFixed(1))
+        : 0;
+
+      setLiveStats({ completedJobs, avgRating, totalReviews: ratings.length });
+
+      await updateDoc(doc(db, "users", user.uid), {
+        completedJobs,
+        rating: avgRating,
+        reviewCount: ratings.length,
+      }).catch(() => {});
+    } catch (err) {
+      console.warn("fetchLiveStats error:", err);
+    } finally {
+      setStatsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      fetchProfile();
+    }
+  }, [isAuthenticated, user?.uid]);
+
+  useEffect(() => {
+    if (!fetching && isAuthenticated && user?.uid) {
+      fetchLiveStats();
+    }
+  }, [fetching, isAuthenticated, user?.uid]);
 
   const showToast = (msg: string) => { setToast(msg); setTimeout(() => setToast(""), 3500); };
 
@@ -105,7 +163,7 @@ export default function ProfilePage() {
   const removeSkill = (i: number) => setForm(p => ({ ...p, skills: (p.skills || []).filter((_, idx) => idx !== i) }));
 
   const isProvider = (profile.role || user?.role) === "provider";
-  const isAdmin = (profile.role || user?.role) === "admin";
+  const isAdmin    = (profile.role || user?.role) === "admin";
 
   if (loading || fetching) return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -117,7 +175,6 @@ export default function ProfilePage() {
     <div className="min-h-screen bg-gray-50">
       <SharedNavbar />
 
-      {/* Toast */}
       {toast && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 bg-gray-900 text-white text-sm px-5 py-3 rounded-2xl shadow-xl">
           <CheckCircle className="w-4 h-4 text-green-400 shrink-0" /> {toast}
@@ -126,7 +183,6 @@ export default function ProfilePage() {
 
       <div className="max-w-2xl mx-auto px-4 py-8">
 
-        {/* Breadcrumb */}
         <nav className="flex items-center gap-2 text-xs text-gray-400 mb-6">
           <Link href="/" className="hover:text-blue-600 transition-colors">Home</Link>
           <ChevronRight className="w-3 h-3" />
@@ -135,14 +191,12 @@ export default function ProfilePage() {
 
         {/* Profile header card */}
         <div className="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden mb-5">
-          {/* Cover gradient */}
           <div className="h-32 bg-gradient-to-br from-blue-600 via-blue-500 to-indigo-600 relative">
             <div className="absolute inset-0 opacity-20" style={{backgroundImage:"radial-gradient(circle at 20% 50%, white 1px, transparent 1px), radial-gradient(circle at 80% 20%, white 1px, transparent 1px)", backgroundSize:"30px 30px"}} />
           </div>
 
           <div className="px-6 pb-6">
             <div className="flex items-end justify-between -mt-12 mb-5">
-              {/* Avatar */}
               <div className="relative">
                 <div className="w-24 h-24 rounded-2xl border-4 border-white shadow-lg overflow-hidden bg-gradient-to-br from-blue-100 to-blue-200">
                   {profile.profileImage ? (
@@ -160,7 +214,6 @@ export default function ProfilePage() {
                 <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handlePhoto} />
               </div>
 
-              {/* Actions */}
               <div className="flex gap-2 mt-12">
                 {editing ? (
                   <>
@@ -183,15 +236,15 @@ export default function ProfilePage() {
               </div>
             </div>
 
-            {/* Name + badges */}
             <div className="flex flex-wrap items-center gap-2 mb-1">
               <h1 className="text-2xl font-black text-gray-900">{profile.fullName || user?.name || "—"}</h1>
-              {isProvider && profile.isVerified && (
+              {/* ✅ FIXED: now checks isApproved instead of isVerified */}
+              {isProvider && profile.isApproved && (
                 <span className="inline-flex items-center gap-1 text-xs bg-blue-50 text-blue-700 border border-blue-200 px-2.5 py-1 rounded-full font-semibold">
                   <CheckCircle className="w-3 h-3" /> Verified
                 </span>
               )}
-              {isProvider && !profile.isVerified && (
+              {isProvider && !profile.isApproved && (
                 <span className="inline-flex items-center gap-1 text-xs bg-yellow-50 text-yellow-700 border border-yellow-200 px-2.5 py-1 rounded-full font-semibold">
                   <AlertCircle className="w-3 h-3" /> Pending Verification
                 </span>
@@ -208,16 +261,16 @@ export default function ProfilePage() {
               {profile.category && <span className="capitalize">• {profile.category}</span>}
             </div>
 
-            {/* Provider stats row */}
+            {/* Provider live stats row */}
             {isProvider && (
               <div className="grid grid-cols-3 gap-3 mt-5 p-4 bg-gradient-to-r from-blue-50 to-indigo-50 rounded-2xl border border-blue-100">
                 {[
-                  { label: "Rating", value: profile.rating?.toFixed(1) || "—", icon: "⭐" },
-                  { label: "Jobs Done", value: profile.completedJobs ?? 0, icon: "✅" },
-                  { label: "Reviews", value: profile.reviewCount ?? 0, icon: "💬" },
+                  { label: "Rating",    value: statsLoading ? "…" : liveStats.avgRating > 0 ? liveStats.avgRating.toFixed(1) : "—", icon: "⭐" },
+                  { label: "Jobs Done", value: statsLoading ? "…" : liveStats.completedJobs, icon: "✅" },
+                  { label: "Reviews",   value: statsLoading ? "…" : liveStats.totalReviews,  icon: "💬" },
                 ].map(({ label, value, icon }) => (
                   <div key={label} className="text-center">
-                    <div className="text-xl font-black text-blue-700">{icon} {value}</div>
+                    <div className={`text-xl font-black text-blue-700 ${statsLoading ? "animate-pulse" : ""}`}>{icon} {value}</div>
                     <div className="text-xs text-blue-500 mt-0.5">{label}</div>
                   </div>
                 ))}
@@ -233,35 +286,30 @@ export default function ProfilePage() {
           </h2>
 
           <div className="space-y-4">
-            {/* Full Name */}
             <Field label="Full Name" icon={<User className="w-3.5 h-3.5" />} editing={editing}>
               {editing
                 ? <input value={form.fullName || ""} onChange={e => setForm(p => ({ ...p, fullName: e.target.value }))} className={inputCls} placeholder="Your full name" />
                 : <p className={viewCls}>{profile.fullName || "—"}</p>}
             </Field>
 
-            {/* Phone */}
             <Field label="Phone Number" icon={<Phone className="w-3.5 h-3.5" />} editing={editing}>
               {editing
                 ? <input value={form.phone || ""} onChange={e => setForm(p => ({ ...p, phone: e.target.value }))} className={inputCls} placeholder="+977 98XXXXXXXX" />
                 : <p className={viewCls}>{profile.phone || "—"}</p>}
             </Field>
 
-            {/* Address */}
             <Field label="Address" icon={<MapPin className="w-3.5 h-3.5" />} editing={editing}>
               {editing
                 ? <input value={form.address || ""} onChange={e => setForm(p => ({ ...p, address: e.target.value }))} className={inputCls} placeholder="Kathmandu, Nepal" />
                 : <p className={viewCls}>{profile.address || "—"}</p>}
             </Field>
 
-            {/* Bio */}
             <Field label="Bio" icon={null} editing={editing}>
               {editing
                 ? <textarea value={form.bio || ""} onChange={e => setForm(p => ({ ...p, bio: e.target.value }))} rows={3} className={inputCls + " resize-none"} placeholder="Tell us about yourself…" />
                 : <p className={viewCls + " min-h-[56px]"}>{profile.bio || "—"}</p>}
             </Field>
 
-            {/* Provider-only fields */}
             {isProvider && (
               <>
                 <div className="grid grid-cols-2 gap-4">
@@ -275,6 +323,20 @@ export default function ProfilePage() {
                       ? <input type="number" value={form.experience || ""} onChange={e => setForm(p => ({ ...p, experience: Number(e.target.value) }))} className={inputCls} placeholder="5" />
                       : <p className={viewCls}>{profile.experience ? `${profile.experience} yrs` : "—"}</p>}
                   </Field>
+                </div>
+
+                {/* Live stats info boxes */}
+                <div className="grid grid-cols-3 gap-3">
+                  {[
+                    { label: "Jobs Completed", value: statsLoading ? "…" : liveStats.completedJobs },
+                    { label: "Average Rating",  value: statsLoading ? "…" : liveStats.avgRating > 0 ? `${liveStats.avgRating}★` : "No ratings yet" },
+                    { label: "Total Reviews",   value: statsLoading ? "…" : liveStats.totalReviews },
+                  ].map(({ label, value }) => (
+                    <div key={label} className="bg-gray-50 rounded-2xl p-3 border border-gray-100">
+                      <p className="text-gray-400 text-xs mb-1">{label}</p>
+                      <p className={`font-black text-gray-900 text-lg ${statsLoading ? "animate-pulse text-gray-300" : ""}`}>{value}</p>
+                    </div>
+                  ))}
                 </div>
 
                 {/* Skills */}

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -11,10 +11,28 @@ export default function SharedNavbar() {
   const { user, isAuthenticated, logout } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const [dropOpen, setDropOpen] = useState(false);
+  const [userPhoto, setUserPhoto] = useState<string>("");
   const router = useRouter();
+
+  // Fetch live profile photo from Firestore on login
+  useEffect(() => {
+    const uid = (user as any)?.uid || (user as any)?.id;
+    if (!uid) { setUserPhoto(""); return; }
+    import("firebase/firestore").then(({ doc, getDoc }) => {
+      import("@/lib/firebase").then(({ db }) => {
+        getDoc(doc(db, "users", uid)).then(snap => {
+          if (snap.exists()) {
+            const data = snap.data();
+            setUserPhoto(data.profileImage || data.photoUrl || data.avatar || "");
+          }
+        }).catch(() => {});
+      });
+    });
+  }, [(user as any)?.uid, (user as any)?.id]);
 
   const handleLogout = async () => {
     await logout();
+    setUserPhoto("");
     router.push("/");
   };
 
@@ -30,11 +48,26 @@ export default function SharedNavbar() {
 
   const firstName = user?.name
     ? user.name.includes("@")
-      ? user.name.split("@")[0].split(".")[0]   // strip email domain
+      ? user.name.split("@")[0].split(".")[0]
       : user.name.split(" ")[0]
     : "User";
 
   const avatarLetter = firstName[0]?.toUpperCase() || "U";
+
+  const avatarBg =
+    user?.role === "admin"    ? "bg-red-100 text-red-700" :
+    user?.role === "provider" ? "bg-green-100 text-green-700" :
+    "bg-blue-100 text-blue-700";
+
+  // Reusable avatar element
+  const Avatar = (
+    <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm overflow-hidden shrink-0 ${userPhoto ? "" : avatarBg}`}>
+      {userPhoto
+        ? <img src={userPhoto} alt={firstName} className="w-full h-full object-cover" />
+        : avatarLetter
+      }
+    </div>
+  );
 
   return (
     <header className="bg-white border-b border-gray-100 shadow-sm sticky top-0 z-50">
@@ -57,48 +90,58 @@ export default function SharedNavbar() {
               <div className="flex items-center gap-2">
                 <NotificationBell />
                 <div className="relative">
-                <button onClick={() => setDropOpen(!dropOpen)}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl hover:bg-gray-50 transition-colors">
-                  <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm ${
-                    user?.role === "admin" ? "bg-red-100 text-red-700" :
-                    user?.role === "provider" ? "bg-green-100 text-green-700" :
-                    "bg-blue-100 text-blue-700"
-                  }`}>
-                    {avatarLetter}
-                  </div>
-                  <div className="flex flex-col items-start">
-                    <span className="text-sm font-semibold text-gray-800 leading-tight">{firstName}</span>
-                    {user?.role === "admin" && <span className="text-xs text-red-500 font-medium leading-tight">Admin</span>}
-                    {user?.role === "provider" && <span className="text-xs text-green-600 font-medium leading-tight">Provider</span>}
-                  </div>
-                  <ChevronDown className="w-4 h-4 text-gray-400" />
-                </button>
-                {dropOpen && (
-                  <div className="absolute right-0 top-full mt-1 w-52 bg-white rounded-2xl shadow-xl border border-gray-100 py-2 z-50">
-                    {/* Dashboard — always first and prominent */}
-                    <Link href={dashboardHref} onClick={() => setDropOpen(false)}
-                      className="flex items-center gap-3 px-4 py-2.5 text-sm font-semibold text-blue-600 hover:bg-blue-50 transition-colors">
-                      {user?.role === "admin" ? <Shield className="w-4 h-4" /> : <LayoutDashboard className="w-4 h-4" />}
-                      {dashboardLabel}
-                    </Link>
-                    <div className="my-1 border-t border-gray-100" />
-                    <Link href="/profile" onClick={() => setDropOpen(false)}
-                      className="flex items-center gap-3 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors">
-                      <User className="w-4 h-4 text-gray-400" /> My Profile
-                    </Link>
-                    {user?.role !== "admin" && (
-                      <Link href="/mybookings" onClick={() => setDropOpen(false)}
-                        className="flex items-center gap-3 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors">
-                        <BookOpen className="w-4 h-4 text-gray-400" /> My Bookings
+                  <button
+                    onClick={() => setDropOpen(!dropOpen)}
+                    className="flex items-center gap-2 px-3 py-2 rounded-xl hover:bg-gray-50 transition-colors"
+                  >
+                    {Avatar}
+                    <div className="flex flex-col items-start">
+                      <span className="text-sm font-semibold text-gray-800 leading-tight">{firstName}</span>
+                      {user?.role === "admin"    && <span className="text-xs text-red-500 font-medium leading-tight">Admin</span>}
+                      {user?.role === "provider" && <span className="text-xs text-green-600 font-medium leading-tight">Provider</span>}
+                    </div>
+                    <ChevronDown className="w-4 h-4 text-gray-400" />
+                  </button>
+
+                  {dropOpen && (
+                    <div className="absolute right-0 top-full mt-1 w-52 bg-white rounded-2xl shadow-xl border border-gray-100 py-2 z-50">
+                      {/* User info header */}
+                      <div className="flex items-center gap-3 px-4 py-3 border-b border-gray-100 mb-1">
+                        <div className={`w-10 h-10 rounded-full overflow-hidden flex items-center justify-center font-bold text-sm shrink-0 ${userPhoto ? "" : avatarBg}`}>
+                          {userPhoto
+                            ? <img src={userPhoto} alt={firstName} className="w-full h-full object-cover" />
+                            : avatarLetter
+                          }
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-gray-900 truncate">{firstName}</p>
+                          <p className="text-xs text-gray-400 truncate">{user?.email || ""}</p>
+                        </div>
+                      </div>
+
+                      <Link href={dashboardHref} onClick={() => setDropOpen(false)}
+                        className="flex items-center gap-3 px-4 py-2.5 text-sm font-semibold text-blue-600 hover:bg-blue-50 transition-colors">
+                        {user?.role === "admin" ? <Shield className="w-4 h-4" /> : <LayoutDashboard className="w-4 h-4" />}
+                        {dashboardLabel}
                       </Link>
-                    )}
-                    <div className="my-1 border-t border-gray-100" />
-                    <button onClick={handleLogout}
-                      className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 transition-colors">
-                      <LogOut className="w-4 h-4" /> Sign Out
-                    </button>
-                  </div>
-                )}
+                      <div className="my-1 border-t border-gray-100" />
+                      <Link href="/profile" onClick={() => setDropOpen(false)}
+                        className="flex items-center gap-3 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors">
+                        <User className="w-4 h-4 text-gray-400" /> My Profile
+                      </Link>
+                      {user?.role !== "admin" && (
+                        <Link href="/mybookings" onClick={() => setDropOpen(false)}
+                          className="flex items-center gap-3 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors">
+                          <BookOpen className="w-4 h-4 text-gray-400" /> My Bookings
+                        </Link>
+                      )}
+                      <div className="my-1 border-t border-gray-100" />
+                      <button onClick={handleLogout}
+                        className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 transition-colors">
+                        <LogOut className="w-4 h-4" /> Sign Out
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (
@@ -124,9 +167,18 @@ export default function SharedNavbar() {
           <Link href="/serviceproviders" className="block py-2 text-sm text-gray-700" onClick={() => setMenuOpen(false)}>Providers</Link>
           {isAuthenticated ? (
             <>
-              <div className="py-2 px-3 bg-gray-50 rounded-xl my-2">
-                <p className="text-xs text-gray-400">Signed in as</p>
-                <p className="text-sm font-bold text-gray-800">{firstName}</p>
+              {/* Mobile user info */}
+              <div className="flex items-center gap-3 py-3 px-3 bg-gray-50 rounded-xl my-2">
+                <div className={`w-10 h-10 rounded-full overflow-hidden flex items-center justify-center font-bold text-sm shrink-0 ${userPhoto ? "" : avatarBg}`}>
+                  {userPhoto
+                    ? <img src={userPhoto} alt={firstName} className="w-full h-full object-cover" />
+                    : avatarLetter
+                  }
+                </div>
+                <div>
+                  <p className="text-sm font-bold text-gray-800">{firstName}</p>
+                  <p className="text-xs text-gray-400">{user?.email || ""}</p>
+                </div>
               </div>
               <Link href={dashboardHref} className="block py-2 text-sm font-semibold text-blue-600" onClick={() => setMenuOpen(false)}>
                 {dashboardLabel}

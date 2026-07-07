@@ -27,9 +27,10 @@ const FEATURED = [
 ];
 
 function Navbar() {
-  const [scrolled, setScrolled] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [dropOpen, setDropOpen] = useState(false);
+  const [scrolled, setScrolled]   = useState(false);
+  const [menuOpen, setMenuOpen]   = useState(false);
+  const [dropOpen, setDropOpen]   = useState(false);
+  const [userPhoto, setUserPhoto] = useState<string>("");   // ← NEW
   const { user, isAuthenticated, logout } = useAuth();
   const router = useRouter();
 
@@ -38,6 +39,38 @@ function Navbar() {
     window.addEventListener("scroll", h);
     return () => window.removeEventListener("scroll", h);
   }, []);
+
+  // ── Fetch live profile photo from Firestore ─────────────────────────────
+  useEffect(() => {
+    const uid = (user as any)?.uid || (user as any)?.id;
+    if (!uid) { setUserPhoto(""); return; }
+    import("firebase/firestore").then(({ doc, getDoc }) => {
+      import("@/lib/firebase").then(({ db }) => {
+        getDoc(doc(db, "users", uid)).then(snap => {
+          if (snap.exists()) {
+            const data = snap.data();
+            setUserPhoto(data.profileImage || data.photoUrl || data.avatar || "");
+          }
+        }).catch(() => {});
+      });
+    });
+  }, [(user as any)?.uid, (user as any)?.id]);
+
+  const firstName = user?.name?.split(" ")[0] || "User";
+  const avatarLetter = user?.name?.[0]?.toUpperCase() || "U";
+
+  // Reusable avatar — shows photo if available, else colored initial
+  const AvatarEl = (size: "sm" | "md" = "sm") => {
+    const dim = size === "sm" ? "w-8 h-8 text-sm" : "w-10 h-10 text-base";
+    return (
+      <div className={`${dim} bg-blue-600 rounded-full flex items-center justify-center text-white font-bold overflow-hidden shrink-0`}>
+        {userPhoto
+          ? <img src={userPhoto} alt={firstName} className="w-full h-full object-cover" />
+          : avatarLetter
+        }
+      </div>
+    );
+  };
 
   return (
     <header className={`fixed top-0 inset-x-0 z-50 transition-all duration-300 ${scrolled ? "bg-white shadow-md border-b-2 border-blue-600" : "bg-white/95 backdrop-blur"}`}>
@@ -58,27 +91,49 @@ function Navbar() {
             <div className="flex items-center gap-2">
               <NotificationBell />
               <div className="relative">
-                <button onClick={() => setDropOpen(!dropOpen)} className="flex items-center gap-2 px-3 py-1.5 rounded-xl hover:bg-gray-50 border border-transparent hover:border-gray-200 transition-all">
-                <div className="w-8 h-8 bg-blue-600 rounded-full flex items-center justify-center text-white font-bold text-sm">{user?.name?.[0]?.toUpperCase()}</div>
-                <span className="text-sm font-medium text-gray-700">{user?.name?.split(" ")[0]}</span>
-              </button>
-              {dropOpen && (
-                <div className="absolute right-0 top-full mt-2 w-52 bg-white rounded-2xl shadow-2xl border border-gray-100 py-2 z-50">
-                  {[
-                    ["/profile", "My Profile", <User className="w-4 h-4"/>],
-                    ["/mybookings", "My Bookings", <BookOpen className="w-4 h-4"/>],
-                    ...(user?.role === "admin" ? [["/admin","Admin Dashboard",<Shield className="w-4 h-4"/>]] : []),
-                  ].map(([href, label, icon]: any) => (
-                    <Link key={href} href={href} onClick={()=>setDropOpen(false)} className="flex items-center gap-3 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">
-                      <span className="text-gray-400">{icon}</span>{label}
-                    </Link>
-                  ))}
-                  <div className="my-1 border-t border-gray-100" />
-                  <button onClick={async()=>{await logout();router.push("/");setDropOpen(false);}} className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50">
-                    <LogOut className="w-4 h-4" />Sign Out
-                  </button>
-                </div>
-              )}
+                <button
+                  onClick={() => setDropOpen(!dropOpen)}
+                  className="flex items-center gap-2 px-3 py-1.5 rounded-xl hover:bg-gray-50 border border-transparent hover:border-gray-200 transition-all"
+                >
+                  {AvatarEl("sm")}
+                  <span className="text-sm font-medium text-gray-700">{firstName}</span>
+                </button>
+
+                {dropOpen && (
+                  <div className="absolute right-0 top-full mt-2 w-52 bg-white rounded-2xl shadow-2xl border border-gray-100 py-2 z-50">
+                    {/* Dropdown header with photo */}
+                    <div className="flex items-center gap-3 px-4 py-3 border-b border-gray-100 mb-1">
+                      {AvatarEl("md")}
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-gray-900 truncate">{firstName}</p>
+                        <p className="text-xs text-gray-400 truncate">{user?.email || ""}</p>
+                      </div>
+                    </div>
+
+                    {[
+                      ["/profile",   "My Profile",      <User className="w-4 h-4"/>],
+                      ["/mybookings","My Bookings",      <BookOpen className="w-4 h-4"/>],
+                      ...(user?.role === "admin" ? [["/admin","Admin Dashboard",<Shield className="w-4 h-4"/>]] : []),
+                    ].map(([href, label, icon]: any) => (
+                      <Link key={href} href={href} onClick={()=>setDropOpen(false)}
+                        className="flex items-center gap-3 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">
+                        <span className="text-gray-400">{icon}</span>{label}
+                      </Link>
+                    ))}
+                    <div className="my-1 border-t border-gray-100" />
+                    <button
+                      onClick={async()=>{
+                        await logout();
+                        setUserPhoto("");
+                        router.push("/");
+                        setDropOpen(false);
+                      }}
+                      className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50"
+                    >
+                      <LogOut className="w-4 h-4" />Sign Out
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           ) : (
@@ -102,14 +157,22 @@ function Navbar() {
           <div className="pt-2 border-t border-gray-100 mt-2">
             {isAuthenticated ? (
               <>
-                <Link href="/profile" onClick={()=>setMenuOpen(false)} className="block py-2 text-sm text-gray-700">My Profile</Link>
+                {/* Mobile user info with photo */}
+                <div className="flex items-center gap-3 py-3 px-3 bg-gray-50 rounded-xl mb-2">
+                  {AvatarEl("md")}
+                  <div>
+                    <p className="text-sm font-bold text-gray-800">{firstName}</p>
+                    <p className="text-xs text-gray-400">{user?.email || ""}</p>
+                  </div>
+                </div>
+                <Link href="/profile"    onClick={()=>setMenuOpen(false)} className="block py-2 text-sm text-gray-700">My Profile</Link>
                 <Link href="/mybookings" onClick={()=>setMenuOpen(false)} className="block py-2 text-sm text-gray-700">My Bookings</Link>
                 {user?.role==="admin" && <Link href="/admin" onClick={()=>setMenuOpen(false)} className="block py-2 text-sm text-gray-700">Admin</Link>}
-                <button onClick={async()=>{await logout();setMenuOpen(false);}} className="block py-2 text-sm text-red-600">Sign Out</button>
+                <button onClick={async()=>{await logout();setUserPhoto("");setMenuOpen(false);}} className="block py-2 text-sm text-red-600">Sign Out</button>
               </>
             ) : (
               <>
-                <Link href="/login" onClick={()=>setMenuOpen(false)} className="block py-2 text-sm font-semibold text-blue-600">Sign In</Link>
+                <Link href="/login"  onClick={()=>setMenuOpen(false)} className="block py-2 text-sm font-semibold text-blue-600">Sign In</Link>
                 <Link href="/signup" onClick={()=>setMenuOpen(false)} className="block py-2 text-sm font-semibold text-blue-600">Get Started</Link>
               </>
             )}
@@ -131,8 +194,6 @@ function Hero() {
     return ()=>clearInterval(t);
   },[]);
 
-
-
   const handleSearch = () => {
     const q = search.trim().toLowerCase();
     if(!q) return;
@@ -145,7 +206,6 @@ function Hero() {
 
   return (
     <section className="relative min-h-[92vh] flex items-center pt-16 overflow-hidden">
-      {/* Background slides */}
       {SLIDES.map((src,i)=>(
         <div key={i} className={`absolute inset-0 transition-opacity duration-1000 ${slide===i?"opacity-100":"opacity-0"}`}>
           <Image src={src} alt="" fill className="object-cover" priority={i===0} />
@@ -165,7 +225,6 @@ function Hero() {
             Book trusted professionals for plumbing, electrical, painting & beauty services. Quality work, fair prices, every time.
           </p>
 
-          {/* Search bar */}
           <div className="flex bg-white rounded-2xl overflow-hidden shadow-2xl mb-10">
             <div className="flex items-center px-4 flex-1">
               <Search className="w-5 h-5 text-gray-400 mr-3 shrink-0" />
@@ -178,7 +237,6 @@ function Hero() {
             <button onClick={handleSearch} className="px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm transition-colors">Search</button>
           </div>
 
-          {/* Stats */}
           <div className="flex flex-wrap gap-6">
             {[
               { val: stats.verifiedProfessionals, label: "Verified Experts" },
@@ -198,7 +256,6 @@ function Hero() {
 }
 
 function ServicesSection() {
-  const { isAuthenticated } = useAuth();
   return (
     <section id="services" className="py-20 bg-gray-50">
       <div className="max-w-7xl mx-auto px-4">
@@ -227,13 +284,8 @@ function ServicesSection() {
 }
 
 function FeaturedSection() {
-  const { isAuthenticated, user } = useAuth();
   const router = useRouter();
-
-  const handleBook = (s: typeof FEATURED[0]) => {
-    // Always go to service page to pick a provider first
-    router.push(`/services/${s.slug}`);
-  };
+  const handleBook = (s: typeof FEATURED[0]) => router.push(`/services/${s.slug}`);
 
   return (
     <section className="py-20 bg-white">
@@ -306,21 +358,46 @@ function HowItWorks() {
 function RealProviders() {
   const [providers, setProviders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated } = useAuth();
   const router = useRouter();
 
-  useEffect(()=>{
-    import("firebase/firestore").then(({ collection, query, where, getDocs }) => {
+  useEffect(() => {
+    import("firebase/firestore").then(({ collection, query, where, getDocs, doc, updateDoc }) => {
       import("@/lib/firebase").then(({ db }) => {
-        const q = query(collection(db, "users"), where("role","==","provider"), where("isApproved","==",true));
-        getDocs(q).then(snap => {
-          setProviders(snap.docs.slice(0,6).map(d => ({ uid: d.id, ...d.data() })));
-        }).catch(()=>[]).finally(()=>setLoading(false));
+        const q = query(
+          collection(db, "users"),
+          where("role", "==", "provider"),
+          where("isApproved", "==", true)
+        );
+        getDocs(q).then(async (snap) => {
+          const raw = snap.docs.slice(0, 6).map(d => ({ uid: d.id, ...d.data() }));
+          const withLiveRatings = await Promise.all(
+            raw.map(async (p: any) => {
+              try {
+                const fbSnap = await getDocs(
+                  query(collection(db, "feedback"), where("providerId", "==", p.uid))
+                );
+                const allRatings = fbSnap.docs.map((d: any) => d.data().rating || 0);
+                const count = allRatings.length;
+                const avg = count > 0
+                  ? parseFloat((allRatings.reduce((s: number, r: number) => s + r, 0) / count).toFixed(1))
+                  : 0;
+                if (count !== p.reviewCount || avg !== p.rating) {
+                  await updateDoc(doc(db, "users", p.uid), { reviewCount: count, rating: avg }).catch(() => {});
+                }
+                return { ...p, liveRating: count > 0 ? avg : null, liveCount: count };
+              } catch {
+                return { ...p, liveRating: null, liveCount: 0 };
+              }
+            })
+          );
+          setProviders(withLiveRatings);
+        }).catch(() => []).finally(() => setLoading(false));
       });
-    }).catch(()=>setLoading(false));
-  },[]);
+    }).catch(() => setLoading(false));
+  }, []);
 
-  if(loading) return (
+  if (loading) return (
     <section className="py-20 bg-gray-50">
       <div className="max-w-7xl mx-auto px-4 text-center">
         <div className="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
@@ -328,7 +405,7 @@ function RealProviders() {
     </section>
   );
 
-  if(providers.length===0) return null;
+  if (providers.length === 0) return null;
 
   return (
     <section className="py-20 bg-gray-50">
@@ -339,45 +416,84 @@ function RealProviders() {
             <h2 className="text-4xl font-black text-gray-900">Top Professionals</h2>
           </div>
           <Link href="/serviceproviders" className="hidden md:flex items-center gap-1 text-sm font-semibold text-blue-600 hover:gap-2 transition-all">
-            View all <ChevronRight className="w-4 h-4"/>
+            View all <ChevronRight className="w-4 h-4" />
           </Link>
         </div>
+
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {providers.map((p:any)=>{
-            const uid = p.uid||p.id||"";
-            const CAT_COLORS: Record<string,string> = {plumbing:"bg-blue-50 text-blue-700",electrical:"bg-yellow-50 text-yellow-700",painting:"bg-green-50 text-green-700",beautician:"bg-pink-50 text-pink-700"};
-            const catStyle = CAT_COLORS[p.category]||"bg-gray-100 text-gray-600";
-            const handleBook = () => {
-              if(!isAuthenticated) return router.push(`/login?redirect=/services/${p.category==="plumbing"?"plumber":p.category==="painting"?"painter":p.category}`);
-              // any logged-in user can proceed to book
-              router.push(`/book?service=${encodeURIComponent(p.category+" service")}&category=${p.category}&providerId=${uid}&price=${p.hourlyRate||500}`);
+          {providers.map((p: any) => {
+            const uid = p.uid || p.id || "";
+            const photo = p.profileImage || p.photoUrl || p.avatar || "";
+            const displayName = p.fullName || p.name || "Provider";
+            const displayRating = p.liveRating ?? p.rating ?? 0;
+            const displayCount  = p.liveCount  ?? p.reviewCount ?? 0;
+
+            const CAT_COLORS: Record<string, string> = {
+              plumbing:   "bg-blue-50 text-blue-700",
+              electrical: "bg-yellow-50 text-yellow-700",
+              painting:   "bg-green-50 text-green-700",
+              beautician: "bg-pink-50 text-pink-700",
             };
+            const catStyle = CAT_COLORS[p.category] || "bg-gray-100 text-gray-600";
+
+            const handleBook = () => {
+              if (!isAuthenticated) return router.push(
+                `/login?redirect=/services/${p.category === "plumbing" ? "plumber" : p.category === "painting" ? "painter" : p.category}`
+              );
+              router.push(`/book?service=${encodeURIComponent(p.category + " service")}&category=${p.category}&providerId=${uid}&price=${p.hourlyRate || 500}`);
+            };
+
             return (
               <div key={uid} className="bg-white rounded-3xl border border-gray-100 p-6 hover:shadow-lg hover:border-blue-100 transition-all">
                 <div className="flex items-start gap-4 mb-4">
-                  <div className="w-14 h-14 rounded-2xl bg-blue-100 flex items-center justify-center font-black text-blue-700 text-xl overflow-hidden shrink-0">
-                    {p.profileImage ? <img src={p.profileImage} alt={p.fullName} className="w-full h-full object-cover"/> : (p.fullName||"P")[0].toUpperCase()}
+                  <div className="w-14 h-14 rounded-2xl bg-blue-100 flex items-center justify-center font-black text-blue-700 text-xl overflow-hidden shrink-0 border-2 border-blue-50">
+                    {photo
+                      ? <img src={photo} alt={displayName} className="w-full h-full object-cover" />
+                      : <span>{displayName[0].toUpperCase()}</span>
+                    }
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <h3 className="font-black text-gray-900 truncate">{p.fullName}</h3>
-                      {p.isVerified && <CheckCircle className="w-4 h-4 text-blue-600 shrink-0"/>}
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h3 className="font-black text-gray-900 truncate">{displayName}</h3>
+                      {p.isVerified && <CheckCircle className="w-4 h-4 text-blue-600 shrink-0" />}
                     </div>
-                    <span className={`text-xs px-2.5 py-1 rounded-full font-semibold capitalize ${catStyle}`}>{p.category}</span>
+                    <span className={`text-xs px-2.5 py-1 rounded-full font-semibold capitalize inline-block mt-1 ${catStyle}`}>
+                      {p.category}
+                    </span>
                   </div>
                 </div>
-                <div className="flex items-center gap-4 text-sm text-gray-500 mb-3">
-                  <span className="flex items-center gap-1">⭐ <span className="font-bold text-gray-800">{p.rating?.toFixed(1)||"0.0"}</span></span>
-                  <span>✅ {p.completedJobs||0} jobs</span>
+
+                <div className="flex items-center gap-4 text-sm text-gray-500 mb-3 flex-wrap">
+                  <span className="flex items-center gap-1">
+                    <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
+                    <span className="font-bold text-gray-800">
+                      {displayRating > 0 ? Number(displayRating).toFixed(1) : "—"}
+                    </span>
+                    {displayCount > 0 && <span className="text-gray-400 text-xs">({displayCount})</span>}
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <CheckCircle className="w-3.5 h-3.5 text-green-500" />
+                    {p.completedJobs || 0} jobs
+                  </span>
                   {p.hourlyRate && <span>Rs. {p.hourlyRate}/hr</span>}
                 </div>
-                {p.bio && <p className="text-sm text-gray-500 mb-4 line-clamp-2">{p.bio}</p>}
+
+                {(p.bio || p.workDescription) && (
+                  <p className="text-sm text-gray-500 mb-4 line-clamp-2">{p.bio || p.workDescription}</p>
+                )}
+
                 <button onClick={handleBook} className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-xl transition-colors">
                   View & Book
                 </button>
               </div>
             );
           })}
+        </div>
+
+        <div className="mt-8 text-center md:hidden">
+          <Link href="/serviceproviders" className="inline-flex items-center gap-1 text-sm font-semibold text-blue-600">
+            View all professionals <ChevronRight className="w-4 h-4" />
+          </Link>
         </div>
       </div>
     </section>
@@ -437,7 +553,7 @@ function CTA() {
         <h2 className="text-4xl md:text-5xl font-black text-white mb-5">Ready to Get Started?</h2>
         <p className="text-gray-400 text-lg mb-8">Book your first service today and see why thousands of households trust HomeFix.</p>
         <div className="flex flex-wrap gap-4 justify-center">
-          <Link href={isAuthenticated ? "/services/plumber" : "/signup"} className="px-8 py-4 bg-blue-600 hover:bg-blue-500 text-white font-black rounded-2xl transition-colors text-base shadow-lg shadow-blue-900/40">
+          <Link href={isAuthenticated ? "#hero" : "/signup"} className="px-8 py-4 bg-blue-600 hover:bg-blue-500 text-white font-black rounded-2xl transition-colors text-base shadow-lg shadow-blue-900/40">
             {isAuthenticated ? "Browse Services" : "Get Started Free"}
           </Link>
           <Link href="/About#contact" className="px-8 py-4 border-2 border-white/20 hover:border-white/40 text-white font-bold rounded-2xl transition-colors text-base">

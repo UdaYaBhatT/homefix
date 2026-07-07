@@ -171,7 +171,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err: unknown) {
       const code = (err as { code?: string }).code ?? "";
       const msg  = (err as { message?: string }).message ?? "";
-      console.error("[login] Firebase error:", code, msg);
+      console.warn("[login] Firebase error:", code, msg);
       
       // Firebase v9+ uses auth/invalid-credential for wrong email/password
       // Older versions use auth/user-not-found + auth/wrong-password

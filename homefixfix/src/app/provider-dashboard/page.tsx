@@ -102,6 +102,7 @@ export default function ProviderDashboard() {
     }, () => setFetching(false));
     return () => unsub();
   }, [user?.uid, loading]);
+
   useEffect(() => {
     if (loading || !user?.uid) return;
     const q = query(collection(db, "feedback"), where("providerId", "==", user.uid));
@@ -116,6 +117,13 @@ export default function ProviderDashboard() {
   const updateBookingStatus = async (bookingId: string, status: string) => {
     await updateDoc(doc(db, "bookings", bookingId), { status, updatedAt: serverTimestamp() });
     showToast(`Booking ${status}`);
+
+    // ── Sync completedJobs count back to user doc ──
+    if (status === "completed" && user?.uid) {
+      const completedCount = bookings.filter(b => b.status === "completed").length + 1;
+      await updateDoc(doc(db, "users", user.uid), { completedJobs: completedCount });
+    }
+
     const booking = bookings.find(b => b.id === bookingId);
     if (booking) {
       const snap = await getDoc(doc(db, "bookings", bookingId));
@@ -146,6 +154,7 @@ export default function ProviderDashboard() {
   const stats = {
     total: bookings.length,
     pending: bookings.filter(b => b.status === "pending").length,
+    // ── Live count from bookings collection ──
     completed: bookings.filter(b => b.status === "completed").length,
     avgRating: feedbacks.length > 0 ? (feedbacks.reduce((s, f) => s + (f.rating || 0), 0) / feedbacks.length).toFixed(1) : "—",
   };
@@ -197,7 +206,7 @@ export default function ProviderDashboard() {
         </div>
 
         <nav className="flex-1 p-4 space-y-1">
-          {([ 
+          {([
             { key: "bookings",  label: "Bookings",               Icon: BookOpen    },
             { key: "feedback",  label: "Customer Feedback",       Icon: Star        },
             { key: "services",  label: "My Services & Pricing",   Icon: DollarSign  },
@@ -248,10 +257,10 @@ export default function ProviderDashboard() {
           {/* Stats row */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
             {[
-              { label: "Total Bookings", value: stats.total, color: "text-blue-600", bg: "bg-blue-50" },
-              { label: "Pending", value: stats.pending, color: "text-amber-600", bg: "bg-amber-50" },
-              { label: "Completed", value: stats.completed, color: "text-green-600", bg: "bg-green-50" },
-              { label: "Avg Rating", value: stats.avgRating + (feedbacks.length > 0 ? "★" : ""), color: "text-purple-600", bg: "bg-purple-50" },
+              { label: "Total Bookings", value: stats.total,     color: "text-blue-600",   bg: "bg-blue-50"   },
+              { label: "Pending",        value: stats.pending,   color: "text-amber-600",  bg: "bg-amber-50"  },
+              { label: "Completed",      value: stats.completed, color: "text-green-600",  bg: "bg-green-50"  },
+              { label: "Avg Rating",     value: stats.avgRating + (feedbacks.length > 0 ? "★" : ""), color: "text-purple-600", bg: "bg-purple-50" },
             ].map(s => (
               <div key={s.label} className={`${s.bg} rounded-2xl p-4`}>
                 <p className={`text-2xl font-black ${s.color}`}>{s.value}</p>
@@ -287,7 +296,6 @@ export default function ProviderDashboard() {
                       <span>🕐 {b.scheduledTime || "—"}</span>
                       {b.totalAmount && <span>💰 Rs. {b.totalAmount.toLocaleString()}</span>}
                     </div>
-                    {/* Location display */}
                     {b.liveLocation ? (
                       <div className="bg-blue-50 border border-blue-200 rounded-2xl p-3 mb-3">
                         <p className="text-blue-700 text-xs font-bold flex items-center gap-1.5 mb-1">
@@ -434,13 +442,13 @@ export default function ProviderDashboard() {
                 </div>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-                {([
-                  ["Category",      profile.category as string || "—"],
-                  ["Phone",         profile.phone as string || "—"],
-                  ["Experience",    profile.experience ? `${profile.experience} years` : "—"],
-                  ["Rating",        profile.rating ? `${profile.rating}★` : "No ratings yet"],
-                  ["Jobs Completed", String(profile.completedJobs || 0)],
-                ] as [string, string][]).map(([label, val]) => (
+               {([
+  ["Category",       profile.category as string || "—"],
+  ["Phone",          profile.phone as string || "—"],
+  ["Experience",     profile.experience ? `${profile.experience} years` : "—"],
+  ["Rating",         stats.avgRating !== "—" ? `${stats.avgRating}★` : "No ratings yet"],
+  ["Jobs Completed", String(stats.completed)],
+] as [string, string][]).map(([label, val]) => (
                   <div key={label} className="bg-gray-50 rounded-2xl p-4">
                     <p className="text-gray-400 text-xs mb-1">{label}</p>
                     <p className="font-semibold text-gray-900 capitalize">{val}</p>
