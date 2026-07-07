@@ -1,13 +1,13 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  output: 'export',
+  output: "export",
 
-  // Ignore ESLint errors during build
+  // Ignore ESLint errors during production builds
   eslint: {
     ignoreDuringBuilds: true,
   },
 
-  // Ignore TypeScript errors during build
+  // Ignore TypeScript errors during production builds
   typescript: {
     ignoreBuildErrors: true,
   },
@@ -16,12 +16,7 @@ const nextConfig = {
 
   images: {
     unoptimized: true,
-    domains: [
-      "source.unsplash.com",
-      "images.unsplash.com",
-      "ext.same-assets.com",
-      "ugc.same-assets.com",
-    ],
+
     remotePatterns: [
       {
         protocol: "https",
